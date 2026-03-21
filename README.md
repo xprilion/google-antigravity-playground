@@ -7,6 +7,8 @@ A collection of interactive, minimalist doodle-like games built with Vanilla Jav
 - **Doodle Cricket**: A simple cricket game.
 - **Doodle Ghost**: A spooky ghost-themed interaction.
 - **Doodle Hurdles**: A fast-paced hurdles race.
+- **Doodle Table Tennis**: Paddle vs CPU — first to 7 points.
+- **Doodle Memory**: 4×4 card-matching with flip animations.
 
 ## 🚀 How to Play
 
