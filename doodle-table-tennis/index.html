@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Doodle Table Tennis 🏓</title>
+    <style>
+        :root {
+            --google-blue: #4285F4;
+            --google-red: #EA4335;
+            --google-yellow: #FBBC05;
+            --google-green: #34A853;
+            --text-color: #3c4043;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f1f3f4;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            width: 100vw;
+            overflow: hidden;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 720px;
+            aspect-ratio: 4/3;
+            background-color: #fff;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
+            border-radius: 12px;
+            overflow: hidden;
+        }
+
+        canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+            touch-action: none;
+        }
+
+        #ui-overlay {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: rgba(255, 255, 255, 0.9);
+            z-index: 10;
+            transition: opacity 0.25s ease;
+        }
+
+        #ui-overlay.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        h1 {
+            font-size: clamp(1.5rem, 5vw, 2.2rem);
+            margin-bottom: 0.75rem;
+            color: var(--google-blue);
+            text-align: center;
+            padding: 0 16px;
+        }
+
+        .btn {
+            padding: 12px 32px;
+            font-size: 1.1rem;
+            font-weight: bold;
+            color: white;
+            background-color: var(--google-green);
+            border: none;
+            border-radius: 24px;
+            cursor: pointer;
+        }
+
+        .btn:active {
+            transform: scale(0.97);
+        }
+
+        #score-display {
+            position: absolute;
+            top: 14px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: clamp(1rem, 3.5vw, 1.35rem);
+            font-weight: bold;
+            color: var(--text-color);
+            z-index: 5;
+            white-space: nowrap;
+        }
+
+        .back-btn {
+            position: absolute;
+            top: 12px;
+            right: 12px;
+            padding: 8px 14px;
+            background: rgba(255, 255, 255, 0.95);
+            color: var(--google-blue);
+            text-decoration: none;
+            border-radius: 20px;
+            font-size: 0.85rem;
+            font-weight: 500;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+            z-index: 20;
+        }
+
+        .back-btn:hover {
+            background: #fff;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+        }
+
+        #controls-hint {
+            margin-top: 16px;
+            color: #70757a;
+            font-size: 0.9rem;
+            padding: 8px 16px;
+            border-radius: 20px;
+            background: #fff;
+            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+        }
+
+        #final-msg {
+            margin-top: 10px;
+            font-size: 1rem;
+            color: #5f6368;
+            display: none;
+            text-align: center;
+            max-width: 280px;
+        }
+    </style>
+</head>
+<body>
+
+    <a href="../index.html" class="back-btn">← Back to Home</a>
+
+    <div id="game-container">
+        <div id="score-display">You 0 — CPU 0</div>
+        <canvas id="gameCanvas" aria-label="Table tennis"></canvas>
+        <div id="ui-overlay">
+            <h1 id="status-title">Doodle Table Tennis</h1>
+            <p id="final-msg"></p>
+            <button type="button" id="start-btn" class="btn">Play</button>
+        </div>
+    </div>
+
+    <div id="controls-hint">Move mouse or drag to steer your paddle. After each point, tap Serve Again.</div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const startBtn = document.getElementById('start-btn');
+        const uiOverlay = document.getElementById('ui-overlay');
+        const scoreDisplay = document.getElementById('score-display');
+        const statusTitle = document.getElementById('status-title');
+        const finalMsg = document.getElementById('final-msg');
+
+        const W = 800;
+        const H = 600;
+        canvas.width = W;
+        canvas.height = H;
+
+        const COLORS = {
+            blue: '#4285F4',
+            red: '#EA4335',
+            yellow: '#FBBC05',
+            green: '#34A853',
+            table: '#2b6cdb',
+            tableDark: '#1a5bbf'
+        };
+
+        const PADDLE_W = 112;
+        const PADDLE_H = 14;
+        const BALL_R = 9;
+        const WIN_SCORE = 7;
+        const PLAYER_Y = H - 36;
+        const AI_Y = 28;
+        const AI_MAX_SPEED = 5.2;
+        const PADDLE_MARGIN = 8;
+
+        let gameState = 'MENU';
+        let playerX = W / 2 - PADDLE_W / 2;
+        let aiX = W / 2 - PADDLE_W / 2;
+        let ball = { x: W / 2, y: H / 2, vx: 0, vy: 0 };
+        let playerScore = 0;
+        let aiScore = 0;
+        /** Who receives the next serve after "Serve Again" (true → ball toward player first). */
+        let pendingServeTowardPlayer = true;
+
+        function clientToCanvasX(clientX) {
+            const r = canvas.getBoundingClientRect();
+            const scale = W / r.width;
+            return (clientX - r.left) * scale;
+        }
+
+        function clampPlayerX(cx) {
+            const x = cx - PADDLE_W / 2;
+            return Math.max(PADDLE_MARGIN, Math.min(W - PADDLE_W - PADDLE_MARGIN, x));
+        }
+
+        function setPlayerFromPointer(clientX) {
+            if (gameState !== 'PLAYING') return;
+            playerX = clampPlayerX(clientToCanvasX(clientX));
+        }
+
+        function ballSpeed() {
+            return Math.hypot(ball.vx, ball.vy);
+        }
+
+        function normalizeBallSpeed(minS, maxS) {
+            let s = ballSpeed();
+            if (s < 1e-3) return;
+            const target = Math.min(maxS, Math.max(minS, s));
+            ball.vx *= target / s;
+            ball.vy *= target / s;
+        }
+
+        function resetBall(towardPlayer) {
+            ball.x = W / 2;
+            ball.y = H / 2;
+            const base = 5.8 + (playerScore + aiScore) * 0.22;
+            const angle = (Math.random() - 0.5) * 0.55;
+            const sx = Math.sin(angle) * base * (Math.random() < 0.5 ? -1 : 1);
+            const sy = Math.cos(angle) * base * (towardPlayer ? 1 : -1);
+            if (!towardPlayer && sy > 0) ball.vy = -Math.abs(sy);
+            else if (towardPlayer && sy < 0) ball.vy = Math.abs(sy);
+            else ball.vy = sy;
+            ball.vx = sx;
+            normalizeBallSpeed(5.2, 13);
+        }
+
+        function initMatch() {
+            playerScore = 0;
+            aiScore = 0;
+            updateScoreDisplay();
+            startRound(true);
+        }
+
+        function startRound(towardPlayer) {
+            playerX = W / 2 - PADDLE_W / 2;
+            aiX = W / 2 - PADDLE_W / 2;
+            resetBall(towardPlayer);
+            gameState = 'PLAYING';
+            uiOverlay.classList.add('hidden');
+            finalMsg.style.display = 'none';
+        }
+
+        function updateScoreDisplay() {
+            scoreDisplay.textContent = `You ${playerScore} — CPU ${aiScore}`;
+        }
+
+        function endGame(won) {
+            gameState = won ? 'WON' : 'LOST';
+            uiOverlay.classList.remove('hidden');
+            statusTitle.textContent = won ? 'You win!' : 'Game over';
+            statusTitle.style.color = won ? COLORS.green : COLORS.red;
+            finalMsg.textContent = won
+                ? `First to ${WIN_SCORE} — nice rallies.`
+                : `CPU reached ${WIN_SCORE} first.`;
+            finalMsg.style.display = 'block';
+            startBtn.textContent = 'Play again';
+        }
+
+        function scorePoint(forPlayer) {
+            if (forPlayer) playerScore++;
+            else aiScore++;
+            updateScoreDisplay();
+            if (playerScore >= WIN_SCORE) {
+                endGame(true);
+                return;
+            }
+            if (aiScore >= WIN_SCORE) {
+                endGame(false);
+                return;
+            }
+            pendingServeTowardPlayer = !forPlayer;
+            gameState = 'SERVE_PAUSE';
+            uiOverlay.classList.remove('hidden');
+            if (forPlayer) {
+                statusTitle.textContent = 'Point — you!';
+                statusTitle.style.removeProperty('color');
+                finalMsg.textContent = 'CPU missed. Tap Serve Again for the next rally.';
+            } else {
+                statusTitle.textContent = 'You missed';
+                statusTitle.style.color = COLORS.red;
+                finalMsg.textContent = 'The ball got past your paddle. Tap Serve Again to continue.';
+            }
+            finalMsg.style.display = 'block';
+            startBtn.textContent = 'Serve Again';
+        }
+
+        function paddleHit(isPlayer) {
+            const px = isPlayer ? playerX : aiX;
+            const py = isPlayer ? PLAYER_Y : AI_Y;
+            const cx = ball.x;
+            const overlapX = cx + BALL_R >= px && cx - BALL_R <= px + PADDLE_W;
+            if (!overlapX) return false;
+            if (isPlayer) {
+                if (ball.vy <= 0) return false;
+                if (ball.y + BALL_R < py - 2 || ball.y + BALL_R > py + PADDLE_H + 6) return false;
+            } else {
+                if (ball.vy >= 0) return false;
+                if (ball.y - BALL_R > py + PADDLE_H + 2 || ball.y - BALL_R < py - 8) return false;
+            }
+
+            const mid = px + PADDLE_W / 2;
+            const hitPos = (cx - mid) / (PADDLE_W / 2);
+            const clamped = Math.max(-1, Math.min(1, hitPos));
+
+            ball.vy = isPlayer ? -Math.abs(ball.vy) : Math.abs(ball.vy);
+            ball.vx += clamped * 3.8;
+            ball.x += ball.vx * 0.35;
+            normalizeBallSpeed(5.4, 13.5);
+            return true;
+        }
+
+        function updateAI() {
+            const target = ball.x - PADDLE_W / 2;
+            const diff = target - aiX;
+            const step = Math.sign(diff) * Math.min(Math.abs(diff), AI_MAX_SPEED);
+            aiX += step;
+            aiX = Math.max(PADDLE_MARGIN, Math.min(W - PADDLE_W - PADDLE_MARGIN, aiX));
+        }
+
+        function update() {
+            if (gameState !== 'PLAYING') return;
+
+            updateAI();
+
+            ball.x += ball.vx;
+            ball.y += ball.vy;
+
+            if (ball.x < BALL_R) {
+                ball.x = BALL_R;
+                ball.vx = Math.abs(ball.vx);
+            } else if (ball.x > W - BALL_R) {
+                ball.x = W - BALL_R;
+                ball.vx = -Math.abs(ball.vx);
+            }
+
+            if (!paddleHit(false) && ball.y - BALL_R < 0) {
+                scorePoint(true);
+                return;
+            }
+            if (!paddleHit(true) && ball.y + BALL_R > H) {
+                scorePoint(false);
+                return;
+            }
+        }
+
+        function drawTable() {
+            const g = ctx.createLinearGradient(0, 0, 0, H);
+            g.addColorStop(0, COLORS.tableDark);
+            g.addColorStop(0.5, COLORS.blue);
+            g.addColorStop(1, COLORS.tableDark);
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, W, H);
+
+            ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+            ctx.lineWidth = 3;
+            ctx.setLineDash([12, 12]);
+            ctx.beginPath();
+            ctx.moveTo(W / 2, 0);
+            ctx.lineTo(W / 2, H);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(2, 2, W - 4, H - 4);
+        }
+
+        function drawPaddle(x, y, color) {
+            ctx.fillStyle = color;
+            ctx.fillRect(x, y, PADDLE_W, PADDLE_H);
+            ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(x + 0.5, y + 0.5, PADDLE_W - 1, PADDLE_H - 1);
+        }
+
+        function drawBall() {
+            ctx.fillStyle = 'rgba(0,0,0,0.12)';
+            ctx.beginPath();
+            ctx.ellipse(ball.x, ball.y + 3, BALL_R * 0.9, BALL_R * 0.45, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = COLORS.yellow;
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, BALL_R, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#fff8e1';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+        }
+
+        function loop() {
+            ctx.clearRect(0, 0, W, H);
+            drawTable();
+            drawPaddle(aiX, AI_Y, COLORS.red);
+            drawPaddle(playerX, PLAYER_Y, COLORS.green);
+            if (gameState === 'PLAYING') drawBall();
+            update();
+            requestAnimationFrame(loop);
+        }
+
+        startBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (gameState === 'SERVE_PAUSE') {
+                statusTitle.textContent = 'Doodle Table Tennis';
+                statusTitle.style.removeProperty('color');
+                finalMsg.style.display = 'none';
+                startBtn.textContent = 'Play';
+                startRound(pendingServeTowardPlayer);
+                return;
+            }
+            if (gameState === 'WON' || gameState === 'LOST') {
+                statusTitle.textContent = 'Doodle Table Tennis';
+                statusTitle.style.removeProperty('color');
+                finalMsg.style.display = 'none';
+                startBtn.textContent = 'Play';
+                initMatch();
+                return;
+            }
+            statusTitle.textContent = 'Doodle Table Tennis';
+            statusTitle.style.removeProperty('color');
+            finalMsg.style.display = 'none';
+            startBtn.textContent = 'Play';
+            initMatch();
+        });
+
+        window.addEventListener('pointermove', (e) => {
+            if (e.target.closest && e.target.closest('a.back-btn')) return;
+            setPlayerFromPointer(e.clientX);
+        });
+
+        window.addEventListener('pointerdown', (e) => {
+            if (e.target.id === 'start-btn') return;
+            if (e.target.closest && e.target.closest('a.back-btn')) return;
+            setPlayerFromPointer(e.clientX);
+        });
+
+        requestAnimationFrame(loop);
+    </script>
+</body>
+</html>
